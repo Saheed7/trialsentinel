@@ -7,6 +7,18 @@ from trialsentinel.llm import check as llm_check
 from trialsentinel.llm.factory import get_chat_model
 
 
+@pytest.fixture(autouse=True)
+def isolated_aws_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Building a Bedrock client resolves credentials, so tests must not depend on the
+    machine's AWS profiles (or a profile left set by a deploy script). Dummy keys only:
+    nothing here calls AWS."""
+    for name in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_SESSION_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+
+
 def test_bedrock_provider_builds_a_converse_client_without_secrets() -> None:
     from langchain_aws import ChatBedrockConverse
 
