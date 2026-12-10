@@ -344,6 +344,25 @@ def test_trial_audit_history_is_newest_first() -> None:
     assert history[0]["verified_claims"] == 1
 
 
+def test_job_timestamps_strictly_increase_even_on_a_coarse_clock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, datetime
+
+    from trialsentinel.api import jobs
+
+    frozen = datetime(2026, 12, 10, 17, 34, 27, 82521, tzinfo=UTC)
+
+    class FrozenClock(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> "FrozenClock":  # type: ignore[override]
+            return frozen  # type: ignore[return-value]
+
+    monkeypatch.setattr(jobs, "datetime", FrozenClock)
+    stamps = [jobs._now() for _ in range(3)]
+    assert stamps[0] < stamps[1] < stamps[2]
+
+
 # --- Observability -----------------------------------------------------------------------
 
 

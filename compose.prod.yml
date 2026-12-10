@@ -1,0 +1,95 @@
+# Production stack: one host, no database ports published, API on localhost only.
+#   docker compose -f compose.prod.yml --env-file .env.prod.local up -d --build
+# The API is reached through an SSH-free tunnel (AWS SSM port forwarding) on EC2, or on
+# http://127.0.0.1:8000 when run locally.
+name: trialsentinel-prod
+
+x-app-env: &app-env
+  TS_ENV: prod
+  TS_LOG_LEVEL: ${TS_LOG_LEVEL:-INFO}
+  TS_POSTGRES_DSN: postgresql+asyncpg://${TS_PG_USER:-trialsentinel}:${TS_PG_PASSWORD:?set TS_PG_PASSWORD}@postgres:5432/${TS_PG_DB:-trialsentinel}
+  TS_QDRANT_URL: http://qdrant:6333
+  TS_REDIS_URL: redis://redis:6379/0
+  TS_AWS_REGION: ${TS_AWS_REGION:-us-east-1}
+  TS_LLM_PROVIDER: ${TS_LLM_PROVIDER:-bedrock}
+  TS_LLM_MODEL: ${TS_LLM_MODEL:?set TS_LLM_MODEL}
+  TS_LLM_STRUCTURED_METHOD: ${TS_LLM_STRUCTURED_METHOD:-function_calling}
+  TS_LLM_TIMEOUT_S: ${TS_LLM_TIMEOUT_S:-180}
+  TS_LLM_CONTEXT_TOKENS: ${TS_LLM_CONTEXT_TOKENS:-8192}
+  TS_LLM_PRICE_INPUT_PER_MTOK: ${TS_LLM_PRICE_INPUT_PER_MTOK:-0}
+  TS_LLM_PRICE_OUTPUT_PER_MTOK: ${TS_LLM_PRICE_OUTPUT_PER_MTOK:-0}
+  TS_OLLAMA_BASE_URL: ${TS_OLLAMA_BASE_URL:-http://host.docker.internal:11434/v1}
+  TS_API_KEYS_SHA256: ${TS_API_KEYS_SHA256:?set TS_API_KEYS_SHA256 (hashes only, never keys)}
+  TS_API_JUDGE_MODEL: ${TS_API_JUDGE_MODEL:-${TS_LLM_MODEL}}
+
+x-hardening: &hardening
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: ["ALL"]
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${TS_PG_USER:-trialsentinel}
+      POSTGRES_PASSWORD: ${TS_PG_PASSWORD:?set TS_PG_PASSWORD}
+      POSTGRES_DB: ${TS_PG_DB:-trialsentinel}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  qdrant:
+    image: qdrant/qdrant:${QDRANT_VERSION:-v1.20.0}  # match qdrant-client minor version
+    restart: unless-stopped
+    volumes:
+      - qdrantdata:/qdrant/storage
+      - ./restore:/qdrant/snapshots/restore:ro  # snapshot files for scripts/restore-data.*
+    mem_limit: 1g
+
+  redis:
+    # No cap_drop here: the image's entrypoint needs root briefly to hand data to its user.
+    security_opt: ["no-new-privileges:true"]
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redisdata:/data]
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    <<: *hardening
+    image: ${TS_IMAGE:-trialsentinel-api:local}
+    build: .
+    environment: *app-env
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  api:
+    <<: *hardening
+    image: ${TS_IMAGE:-trialsentinel-api:local}
+    build: .
+    restart: unless-stopped
+    environment: *app-env
+    ports: ["${TS_API_BIND:-127.0.0.1}:${TS_API_PORT:-8000}:8000"]
+    mem_limit: 2g
+    extra_hosts: ["host.docker.internal:host-gateway"]  # local Ollama for local tests only
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      qdrant: {condition: service_started}
+      migrate: {condition: service_completed_successfully}
+
+volumes:
+  pgdata:
+  qdrantdata:
+  redisdata:
