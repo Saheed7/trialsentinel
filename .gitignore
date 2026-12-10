@@ -43,3 +43,4 @@ Thumbs.db
 .env.prod
 .env.prod.local
 restore/
+!.env.prod.example
