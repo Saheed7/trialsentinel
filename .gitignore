@@ -44,3 +44,9 @@ Thumbs.db
 .env.prod.local
 restore/
 !.env.prod.example
+
+# terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan

@@ -1,0 +1,52 @@
+#!/bin/bash
+# First-boot setup (cloud-init runs this once per instance). Log: /var/log/trialsentinel-boot.log
+# Installs Docker, fetches the bundle from S3, writes .env.prod from SSM Parameter Store,
+# pulls the image from ECR, restores the data once and starts the stack.
+set -euo pipefail
+exec > >(tee -a /var/log/trialsentinel-boot.log) 2>&1
+
+REGION="${region}"
+APP=/opt/trialsentinel
+
+dnf install -y docker
+systemctl enable --now docker
+mkdir -p /usr/local/lib/docker/cli-plugins
+curl -fsSL "https://github.com/docker/compose/releases/download/${compose_version}/docker-compose-linux-x86_64" \
+  -o /usr/local/lib/docker/cli-plugins/docker-compose
+chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+docker compose version
+
+mkdir -p "$APP"
+cd "$APP"
+aws s3 cp "s3://${bucket}/bundle/" . --recursive --region "$REGION"
+chmod +x scripts/restore-data.sh
+
+param() {
+  aws ssm get-parameter --region "$REGION" --with-decryption \
+    --name "${param_path}/$1" --query Parameter.Value --output text
+}
+
+umask 077
+cat > .env.prod <<ENV
+TS_PG_PASSWORD=$(param pg_password)
+TS_API_KEYS_SHA256=$(param api_keys_sha256)
+TS_IMAGE=${image}
+TS_AWS_REGION=${region}
+TS_LLM_PROVIDER=${llm_provider}
+TS_LLM_MODEL=${llm_model}
+TS_LLM_STRUCTURED_METHOD=function_calling
+TS_API_JUDGE_MODEL=${judge_model}
+TS_LLM_TIMEOUT_S=180
+ENV
+
+aws ecr get-login-password --region "$REGION" | docker login --username AWS --password-stdin "${registry}"
+docker compose -f compose.prod.yml --env-file .env.prod pull
+
+if [ ! -f .restored ]; then
+  ./scripts/restore-data.sh .env.prod
+  touch .restored
+else
+  docker compose -f compose.prod.yml --env-file .env.prod up -d --wait --no-build
+fi
+
+echo "trialsentinel ready: $(curl -s http://127.0.0.1:8000/readyz)"
