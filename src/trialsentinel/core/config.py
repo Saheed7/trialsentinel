@@ -60,13 +60,17 @@ class Settings(BaseSettings):
     openfda_requests_per_second: float = 3.5  # documented limit is 240/min (4/s)
 
     # --- LLM (provider-agnostic) ---
-    llm_provider: Literal["ollama", "openai"] = "ollama"
+    llm_provider: Literal["ollama", "openai", "bedrock"] = "ollama"
     llm_model: str = "llama3.1-8k"
     llm_structured_method: Literal["function_calling", "json_schema"] = "json_schema"
     llm_temperature: float = 0.0
     llm_timeout_s: float = 180.0
     ollama_base_url: str = "http://localhost:11434/v1"
     openai_api_key: SecretStr | None = None
+    # Amazon Bedrock: credentials come from the standard AWS chain (your CLI profile locally,
+    # the instance role on EC2), never from settings. Region defaults to aws_region.
+    bedrock_region: str | None = None
+    llm_max_output_tokens: int = 2048
     # USD per million tokens. Local models are free; set these only for paid providers,
     # from the provider's current price list, so cost reports are never guessed.
     llm_price_input_per_mtok: float = 0.0

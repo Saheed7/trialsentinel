@@ -22,4 +22,27 @@ def get_chat_model(settings: Settings | None = None) -> BaseChatModel:
         if not key:
             raise RuntimeError("TS_LLM_PROVIDER=openai requires TS_OPENAI_API_KEY")
         return ChatOpenAI(api_key=key, **common)
+    if s.llm_provider == "bedrock":
+        return _bedrock(s)
     raise ValueError(f"unsupported LLM provider: {s.llm_provider}")
+
+
+def _bedrock(s: Settings) -> BaseChatModel:
+    """Amazon Bedrock through the Converse API (one interface for every Bedrock model).
+
+    Use TS_LLM_STRUCTURED_METHOD=function_calling: tool use is supported by most Bedrock
+    chat models, while native JSON-schema output is not."""
+    from botocore.config import Config
+    from langchain_aws import ChatBedrockConverse
+
+    return ChatBedrockConverse(
+        model=s.llm_model,
+        region_name=s.bedrock_region or s.aws_region,
+        temperature=s.llm_temperature,
+        max_tokens=s.llm_max_output_tokens,
+        config=Config(
+            connect_timeout=10,
+            read_timeout=s.llm_timeout_s,
+            retries={"max_attempts": 3, "mode": "adaptive"},
+        ),
+    )
