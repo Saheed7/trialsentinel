@@ -38,3 +38,8 @@ infra/terraform/**/.terraform/
 .DS_Store
 Thumbs.db
 .idea/
+
+# production stack
+.env.prod
+.env.prod.local
+restore/

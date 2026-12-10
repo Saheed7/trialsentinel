@@ -8,7 +8,7 @@ import uuid
 from collections.abc import Callable
 from concurrent.futures import Executor, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from threading import Lock
 from typing import Any
 
@@ -45,8 +45,23 @@ class AuditJob:
     revision: int = 0
 
 
+_clock_lock = Lock()
+_last_now = datetime.min.replace(tzinfo=UTC)
+
+
 def _now() -> datetime:
-    return datetime.now(UTC)
+    """Current UTC time, strictly increasing within this process.
+
+    Some platforms (Windows in particular) tick the clock in ~15 ms steps, so two audits
+    submitted back to back can get the same timestamp and then sort in either order. One
+    microsecond is added when needed so "newest first" is always well defined."""
+    global _last_now
+    with _clock_lock:
+        now = datetime.now(UTC)
+        if now <= _last_now:
+            now = _last_now + timedelta(microseconds=1)
+        _last_now = now
+        return now
 
 
 class AuditJobs:
