@@ -10,7 +10,9 @@ Prerequisites: docs/deploy-aws.md (deployer role, profile, secrets, guardrails).
 #>
 param(
     [string]$AwsProfile = "trialsentinel",
-    [string]$Region = "us-east-1"
+    [string]$Region = "us-east-1",
+    # Replace a running instance (it is destroyed first; its data goes with it).
+    [switch]$Replace
 )
 $ErrorActionPreference = "Stop"
 # Set the profile for this script only, and put the caller's value back afterwards.
@@ -42,13 +44,19 @@ try {
 
     Write-Host "== 1/3 registry, bucket, IAM, network"
     Invoke-Checked { terraform "-chdir=$tf" init -input=false }
+    $existing = (terraform "-chdir=$tf" output -json instance_id 2>$null | Out-String).Trim().Trim('"')
+    if ($existing -and $existing -ne "null" -and -not $Replace) {
+        throw "Instance $existing is already deployed. Use it, run .\scripts\aws\teardown.ps1, or rerun with -Replace."
+    }
     Invoke-Checked { terraform "-chdir=$tf" apply -var "instance_enabled=false" -var "image_tag=$tag" }
     $repo = (terraform "-chdir=$tf" output -raw ecr_repository_url).Trim()
     $bucket = (terraform "-chdir=$tf" output -raw bundle_bucket).Trim()
 
     Write-Host "== 2/3 image $repo`:$tag and bundle s3://$bucket/bundle/"
     $registry = $repo.Split("/")[0]
-    Invoke-Checked { aws ecr get-login-password --region $Region | docker login --username AWS --password-stdin $registry }
+    # Piped through cmd.exe: Windows PowerShell 5.1 re-encodes text piped between native
+    # programs, which corrupts the token (ECR answers 400 Bad Request).
+    Invoke-Checked { cmd /c "aws ecr get-login-password --region $Region | docker login --username AWS --password-stdin $registry" }
     Invoke-Checked { docker build -t "$repo`:$tag" . }
     Invoke-Checked { docker push "$repo`:$tag" }
 
@@ -57,6 +65,9 @@ try {
     New-Item -ItemType Directory -Force "$stage/scripts", "$stage/restore" | Out-Null
     Copy-Item compose.prod.yml $stage
     Copy-Item restore/* "$stage/restore/"
+    # sha256sum on Linux reads this file: LF line endings, like the shell script below.
+    $sums = (Get-Content -Raw restore/SHA256SUMS) -replace "`r`n", "`n"
+    [IO.File]::WriteAllText("$stage/restore/SHA256SUMS", $sums)
     # The script runs under bash on Linux: force LF line endings whatever git did on Windows.
     $sh = (Get-Content -Raw scripts/restore-data.sh) -replace "`r`n", "`n"
     [IO.File]::WriteAllText("$stage/scripts/restore-data.sh", $sh)
