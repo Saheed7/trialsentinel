@@ -49,6 +49,10 @@ Check current prices in the AWS pricing pages before relying on these figures.
 
 ## Deploy, use, tear down
 
+Run these scripts in **Windows PowerShell or Windows Terminal, not PowerShell ISE**: ISE cannot
+pass keyboard input to Terraform, so its "Enter a value: yes" prompts cannot be answered there.
+If a prompt cannot be answered, use `.\scripts\aws\teardown.ps1 -AutoApprove`.
+
 ```powershell
 docker compose up -d                 # dev stack with your data
 .\scripts\export-data.ps1            # writes .\restore with checksums
@@ -68,7 +72,7 @@ and use `http://127.0.0.1:8000/readyz` and `/docs` as locally.
 **Always tear down after a demo:**
 
 ```powershell
-.\scripts\aws\teardown.ps1           # destroy, then check nothing is left
+.\scripts\aws\teardown.ps1           # destroy, then check nothing is left (-AutoApprove: no prompt)
 ```
 
 ## LLM provider

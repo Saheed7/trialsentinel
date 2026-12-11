@@ -10,7 +10,8 @@ PG_USER="${PG_USER:-trialsentinel}"
 PG_DB="${PG_DB:-trialsentinel}"
 compose() { docker compose -f compose.prod.yml --env-file "$ENV_FILE" "$@"; }
 
-(cd "$DIR" && sha256sum -c SHA256SUMS)
+# tr: the checksum file is written on Windows, so it may have CRLF line endings.
+(cd "$DIR" && tr -d '\r' < SHA256SUMS | sha256sum -c -)
 
 compose up -d --wait postgres qdrant redis
 compose cp "$DIR/trialsentinel.dump" postgres:/tmp/trialsentinel.dump
